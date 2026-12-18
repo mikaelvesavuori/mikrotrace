@@ -28,18 +28,6 @@ jobs:
       - name: Test
         run: npm run build && npm test
 
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-
-      - name: Send coverage report to Code Climate
-        uses: paambaati/codeclimate-action@v9.0.0
-        with:
-          coverageLocations: ${{ github.workspace }}/coverage/lcov.info:lcov
-        env:
-          CC_TEST_REPORTER_ID: ${{ secrets.CC_TEST_REPORTER_ID }}
-
   publish-npm:
     needs: ['build-unix']
     runs-on: ubuntu-latest
