@@ -11,10 +11,12 @@ import { getRandomBytes } from '../frameworks/getRandomBytes.js';
 export class Span {
   private tracer: MikroTrace;
   private configuration: SpanConfiguration;
+  private sampled: boolean;
 
   constructor(input: SpanInput) {
     const { tracer } = input;
     this.tracer = tracer;
+    this.sampled = input.sampled !== false;
     this.configuration = this.produceSpan(input);
   }
 
@@ -86,19 +88,26 @@ export class Span {
   public end(): void {
     const config = this.configuration;
 
+    // Ending an already-ended span must be a no-op: writing the log twice
+    // and recomputing `durationMs` against a deleted `startTime` would corrupt the output
+    if (config.isEnded) return;
+
     config['durationMs'] = Math.floor(Date.now() - parseInt(config.startTime));
     config['isEnded'] = true;
 
-    // @ts-ignore
-    delete config['startTime']; // Not needed in logs
-    // @ts-ignore
-    if (!config['spanParentId']) delete config['spanParentId']; // Ensure this is completely erased if just empty
+    // Unsampled traces should not be written at all
+    if (this.sampled) {
+      // Work on a copy so the internal configuration remains intact and no type tricks are needed
+      const output: Record<string, any> = { ...config };
+      delete output['startTime']; // Not needed in logs
+      if (!output['spanParentId']) delete output['spanParentId']; // Ensure this is completely erased if just empty
 
-    // This ensures we get correct logs output
-    process.stdout.write(JSON.stringify(this.sortOutput(config)) + '\n');
+      // This ensures we get correct logs output
+      process.stdout.write(JSON.stringify(this.sortOutput(output)) + '\n');
 
-    // The tracer no longer needs to care about this span
-    this.tracer.removeSpan(config['spanName']);
+      // The tracer no longer needs to care about this span
+      this.tracer.removeSpan(config['spanName']);
+    }
   }
 
   /**
@@ -108,7 +117,7 @@ export class Span {
     const sortedOutput: any = {};
 
     Object.entries(input)
-      .sort()
+      .sort(([keyA], [keyB]) => keyA.localeCompare(keyB))
       .forEach(([key, value]) => (sortedOutput[key] = value));
 
     return sortedOutput;

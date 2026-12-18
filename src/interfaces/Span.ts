@@ -103,4 +103,9 @@ export type SpanInput = {
    * Static user-provided metadata.
    */
   staticMetadata?: Record<string, any>;
+  /**
+   * Whether the trace this span belongs to is sampled. Non-sampled spans
+   * will not be written to stdout when ended. Defaults to `true`.
+   */
+  sampled?: boolean;
 };

@@ -3,11 +3,8 @@
  */
 export class MissingParentSpanError extends Error {
   constructor(parentSpanName: string) {
-    super(parentSpanName);
+    super(`No parent span found by the name "${parentSpanName}"!`);
     this.name = 'MissingParentSpanError';
-    const message = `No parent span found by the name "${parentSpanName}"!`;
-    this.message = message;
-    process.stdout.write(JSON.stringify(message) + '\n');
   }
 }
 
@@ -17,11 +14,8 @@ export class MissingParentSpanError extends Error {
  */
 export class SpanAlreadyExistsError extends Error {
   constructor(spanName: string) {
-    super(spanName);
+    super(`A span with the name "${spanName}" already exists!`);
     this.name = 'SpanAlreadyExistsError';
-    const message = `A span with the name "${spanName}" already exists!`;
-    this.message = message;
-    process.stdout.write(JSON.stringify(message) + '\n');
   }
 }
 
@@ -30,10 +24,18 @@ export class SpanAlreadyExistsError extends Error {
  */
 export class MissingSpanNameError extends Error {
   constructor() {
-    super();
+    super('Missing "spanName" input when trying to create a new span!');
     this.name = 'MissingSpanNameError';
-    const message = `Missing "spanName" input when tying to create a new span!`;
-    this.message = message;
-    process.stdout.write(JSON.stringify(message) + '\n');
+  }
+}
+
+/**
+ * @description Used when calling `MikroTrace.continue()`
+ * before `MikroTrace.start()` has ever been called.
+ */
+export class MissingInstanceError extends Error {
+  constructor() {
+    super('MikroTrace has not been initialized. Call `MikroTrace.start()` first.');
+    this.name = 'MissingInstanceError';
   }
 }

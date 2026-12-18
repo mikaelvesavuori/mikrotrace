@@ -225,9 +225,11 @@ span.end();
 
 You can set the sampling rate either manually or using an environment variable.
 
-A "sampled" trace means it is a span that gets stored in memory and written. An "unsampled" trace is therefore one that is not written.
+A "sampled" trace means its spans get stored in memory and written. An "unsampled" trace is therefore one that is not written.
 
-The sample rate uses the `0-100` scale. The default value is `100`, meaning you get _all_ traces if you don't set this to something else.
+The sampling decision is made once per trace (i.e. per trace ID) and reused for all spans in that trace, so spans in a trace always share the same fate. Setting a new sampling rate applies from the next sampling decision onwards.
+
+The sample rate uses the `0-100` scale and is clamped to that range. The default value is `100`, meaning you get _all_ traces if you don't set this to something else. Values set through the `MIKROTRACE_SAMPLE_RATE` environment variable that are not numerically-convertible fall back to `100`.
 
 You may use integers or floating point numbers.
 

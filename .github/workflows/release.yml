@@ -11,47 +11,58 @@ jobs:
     strategy:
       matrix:
         os: ['ubuntu-latest']
-        node-version: [18.x]
+        node-version: [26.x]
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
 
       - name: Setup Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
+          cache: 'npm'
 
       - name: Install dependencies
-        run: |
-          npm ci --ignore-scripts
-          npm audit fix
+        run: npm ci --ignore-scripts
 
       - name: Test
         run: npm run build && npm test
 
-      - name: Codecov
-        uses: codecov/codecov-action@v3
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
 
-      - name: Send coverage report with Code Climate
-        uses: paambaati/codeclimate-action@v3.0.0
+      - name: Send coverage report to Code Climate
+        uses: paambaati/codeclimate-action@v9.0.0
+        with:
+          coverageLocations: ${{ github.workspace }}/coverage/lcov.info:lcov
         env:
           CC_TEST_REPORTER_ID: ${{ secrets.CC_TEST_REPORTER_ID }}
-          coverageLocations: ${{ github.workspace }}/coverage/lcov.info:lcov
 
   publish-npm:
     needs: ['build-unix']
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-node@v3
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
         with:
-          node-version: 18
+          node-version: 26.x
           registry-url: https://registry.npmjs.org/
-      - run: |
-          npm ci --ignore-scripts
-          npm run build
-          git config --global user.email ${{ secrets.GIT_EMAIL }}
-          git config --global user.name ${{ secrets.GIT_NAME }}
-          npm publish
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build
+        run: npm run build
+
+      - name: Publish to NPM
+        run: npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

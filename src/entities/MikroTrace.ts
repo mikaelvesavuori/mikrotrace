@@ -12,6 +12,7 @@ import { StaticMetadataConfigInput } from '../interfaces/Metadata.js';
 import { getRandomBytes } from '../frameworks/getRandomBytes.js';
 
 import {
+  MissingInstanceError,
   MissingParentSpanError,
   MissingSpanNameError,
   SpanAlreadyExistsError
@@ -43,6 +44,7 @@ export class MikroTrace {
   private static context: any;
   private static samplingLevel: number;
   private static isTraceSampled: boolean;
+  private static traceSamplingDecision: boolean | null = null;
 
   private constructor(event: any, context: any) {
     MikroTrace.metadataConfig = {};
@@ -55,6 +57,7 @@ export class MikroTrace {
     MikroTrace.context = context;
     MikroTrace.samplingLevel = this.initSampleLevel();
     MikroTrace.isTraceSampled = true;
+    MikroTrace.traceSamplingDecision = null;
   }
 
   /**
@@ -69,32 +72,49 @@ export class MikroTrace {
    * `enrich()` and pass in your additional data there.
    *
    * Running this without input will also force a new `traceId`.
+   * Any spans that have not been ended are discarded, so always
+   * end your spans first if you want them to be written.
    */
   public static start(input?: MikroTraceInput) {
-    const serviceName = input?.serviceName || MikroTrace.serviceName || '';
-    const correlationId = input?.correlationId || MikroTrace.correlationId || '';
-    const parentContext = input?.parentContext || MikroTrace.parentContext || '';
-    const event = input?.event || MikroTrace.event || {};
-    const context = input?.context || MikroTrace.context || {};
+    MikroTrace.applyInput(input);
+    return MikroTrace.instance;
+  }
+
+  /**
+   * @description Resolve any given input against the existing state, create the
+   * singleton instance if needed, and reset everything that belongs to a new trace.
+   */
+  private static applyInput(input?: MikroTraceInput) {
+    const resolve = <T>(value: T | undefined, fallback: T, defaultValue: T): T =>
+      value || fallback || defaultValue;
+
+    const event = resolve(input?.event, MikroTrace.event, {});
+    const context = resolve(input?.context, MikroTrace.context, {});
 
     if (!MikroTrace.instance) MikroTrace.instance = new MikroTrace(event, context);
 
     MikroTrace.metadataConfig = input?.metadataConfig || {};
-    MikroTrace.serviceName = serviceName;
-    MikroTrace.correlationId = correlationId;
-    MikroTrace.parentContext = parentContext;
-    MikroTrace.traceId = getRandomBytes(32);
+    MikroTrace.serviceName = resolve(input?.serviceName, MikroTrace.serviceName, '');
+    MikroTrace.correlationId = resolve(input?.correlationId, MikroTrace.correlationId, '');
+    MikroTrace.parentContext = resolve(input?.parentContext, MikroTrace.parentContext, '');
     MikroTrace.event = event;
     MikroTrace.context = context;
 
-    return MikroTrace.instance;
+    // Start a new trace: force a new trace ID and re-evaluate sampling
+    MikroTrace.traceId = getRandomBytes(32);
+    MikroTrace.traceSamplingDecision = null;
+    MikroTrace.isTraceSampled = true;
+    MikroTrace.spans = [];
   }
 
   /**
    * @description Returns the current instance of MikroTrace without
    * resetting anything or otherwise affecting the current state.
+   *
+   * @throws {MissingInstanceError} If MikroTrace has never been started.
    */
   public static continue() {
+    if (!MikroTrace.instance) throw new MissingInstanceError();
     return MikroTrace.instance;
   }
 
@@ -137,9 +157,10 @@ export class MikroTrace {
 
     const dynamicMetadata = getMetadata(MikroTrace.event, MikroTrace.context);
     const parentSpan = this.getSpan(MikroTrace.parentContext);
-    const span = this.createSpan(spanName, dynamicMetadata, parentSpanName, parentSpan);
+    const sampled = this.shouldSampleTrace();
+    const span = this.createSpan(spanName, dynamicMetadata, parentSpanName, parentSpan, sampled);
 
-    if (this.shouldSampleTrace()) this.addSpan(span);
+    if (sampled) this.addSpan(span);
 
     this.setParentContext(spanName);
 
@@ -162,8 +183,8 @@ export class MikroTrace {
   private initSampleLevel(): number {
     const envValue = process.env.MIKROTRACE_SAMPLE_RATE;
     if (envValue) {
-      const isNumeric = !Number.isNaN(envValue) && !Number.isNaN(parseFloat(envValue));
-      if (isNumeric) return parseFloat(envValue);
+      const parsed = Number(envValue);
+      if (Number.isFinite(parsed)) return Math.min(100, Math.max(0, parsed));
     }
     return 100;
   }
@@ -190,16 +211,23 @@ export class MikroTrace {
   }
 
   /**
-   * @description Utility to check if a log should be sampled (written) based
+   * @description Utility to check if a trace should be sampled (written) based
    * on the currently set `samplingLevel`. This uses a 0-100 scale.
    *
+   * The decision is made once per trace (i.e. per trace ID) and then reused for
+   * all spans belonging to that trace. Deciding per span would produce broken,
+   * partial traces with missing spans.
+   *
    * If the random number is lower than (or equal to) the sampling level,
-   * then we may sample the log.
+   * then we may sample the trace.
    */
   private shouldSampleTrace(): boolean {
-    const logWillBeSampled = Math.random() * 100 <= MikroTrace.samplingLevel;
-    MikroTrace.isTraceSampled = logWillBeSampled;
-    return logWillBeSampled;
+    if (MikroTrace.traceSamplingDecision === null) {
+      MikroTrace.traceSamplingDecision = Math.random() * 100 <= MikroTrace.samplingLevel;
+    }
+
+    MikroTrace.isTraceSampled = MikroTrace.traceSamplingDecision;
+    return MikroTrace.traceSamplingDecision;
   }
 
   /**
@@ -271,7 +299,8 @@ export class MikroTrace {
     spanName: string,
     dynamicMetadata: any,
     parentSpanName?: string,
-    parentSpan?: any
+    parentSpan?: any,
+    sampled?: boolean
   ): Span {
     return new Span({
       dynamicMetadata,
@@ -282,7 +311,8 @@ export class MikroTrace {
       spanName,
       parentSpanId: parentSpan?.spanId || '',
       parentSpanName: parentSpanName || parentSpan?.spanName || '',
-      parentTraceId: MikroTrace.traceId
+      parentTraceId: MikroTrace.traceId,
+      sampled: sampled !== false
     });
   }
 
@@ -305,18 +335,14 @@ export class MikroTrace {
    * @description Get an individual span by name.
    */
   private getSpan(spanName: string): SpanRepresentation | null {
-    const span: SpanRepresentation =
-      MikroTrace.spans.filter((span: SpanRepresentation) => span.spanName === spanName)[0] || null;
-    return span;
+    return MikroTrace.spans.find((span: SpanRepresentation) => span.spanName === spanName) || null;
   }
 
   /**
    * @description Get an individual span by ID.
    */
   private getSpanById(spanId: string): SpanRepresentation | null {
-    const span: SpanRepresentation =
-      MikroTrace.spans.filter((span: SpanRepresentation) => span.spanId === spanId)[0] || null;
-    return span;
+    return MikroTrace.spans.find((span: SpanRepresentation) => span.spanId === spanId) || null;
   }
 
   /**
@@ -326,15 +352,20 @@ export class MikroTrace {
    * make the necessary call when having ended a span.
    */
   public removeSpan(spanName: string): void {
-    const parentSpanId = MikroTrace.spans.filter(
+    const existingSpan = MikroTrace.spans.find(
       (span: SpanRepresentation) => span.spanName === spanName
-    )[0]?.parentSpanId;
+    );
 
-    const parentSpan = this.getSpanById(parentSpanId)?.spanName || '';
+    // Nothing to do if the span is not stored (e.g. an unsampled span
+    // or a span that has already been removed); don't clobber parent context
+    if (!existingSpan) return;
 
-    const spans = MikroTrace.spans.filter((span: SpanRepresentation) => span.spanName !== spanName);
+    MikroTrace.spans = MikroTrace.spans.filter(
+      (span: SpanRepresentation) => span.spanName !== spanName
+    );
 
-    MikroTrace.spans = spans;
+    const parentSpan = this.getSpanById(existingSpan.parentSpanId)?.spanName || '';
+
     this.setParentContext(parentSpan);
   }
 
@@ -345,8 +376,15 @@ export class MikroTrace {
    * when you need to close all spans in case of an error.
    */
   public endAll(): void {
-    MikroTrace.spans.forEach((spanRep: SpanRepresentation) => spanRep.reference.end());
+    // Snapshot the spans as each `end()` call removes its span from the shared array
+    const spans = [...MikroTrace.spans];
     MikroTrace.spans = [];
+
+    spans.forEach((spanRep: SpanRepresentation) => spanRep.reference.end());
+
+    // Start a new trace
+    MikroTrace.traceSamplingDecision = null;
+    MikroTrace.isTraceSampled = true;
     MikroTrace.traceId = getRandomBytes(32);
     this.setParentContext('');
   }

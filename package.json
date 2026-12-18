@@ -1,16 +1,24 @@
 {
   "name": "mikrotrace",
   "description": "Tracing the easy way using JSON.",
-  "version": "2.0.12",
+  "version": "2.1.0",
   "author": "Mikael Vesavuori",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.cjs",
   "module": "lib/index.js",
+  "types": "./lib/index.d.ts",
+  "sideEffects": false,
   "exports": {
     ".": {
-      "require": "./lib/index.cjs",
-      "import": "./lib/index.js"
+      "import": {
+        "types": "./lib/index.d.ts",
+        "default": "./lib/index.js"
+      },
+      "require": {
+        "types": "./lib/index.d.cts",
+        "default": "./lib/index.cjs"
+      }
     }
   },
   "repository": {
@@ -38,34 +46,34 @@
     "!/testdata"
   ],
   "scripts": {
-    "start": "npx ts-node src/index.ts",
     "test": "npx vitest run --coverage",
     "test:watch": "npx vitest",
+    "lint": "eslint .",
     "build": "npm run clean && tsup src --format esm,cjs --dts && mv dist lib",
     "clean": "rm -rf lib && rm -rf dist",
     "package": "npm pack",
-    "prepublishOnly": "npm run build",
+    "prepublishOnly": "npm run build && npm test",
     "prepare": "husky",
     "docs": "npm run docs:clean && npm run docs:typedoc",
     "docs:clean": "rm -rf docs",
-    "docs:typedoc": "npx typedoc --entryPoints src --entryPointStrategy expand --exclude '**/*+(test).ts' --externalPattern 'node_modules/**/*' --excludeExternals --out docs/"
+    "docs:typedoc": "npx typedoc --tsconfig tsconfig.build.json --entryPoints src --entryPointStrategy expand --exclude '**/*+(test).ts' --externalPattern 'node_modules/**/*' --excludeExternals --out docs/"
   },
   "dependencies": {
     "aws-metadata-utils": "1"
   },
   "devDependencies": {
-    "@types/node": "20",
-    "@typescript-eslint/eslint-plugin": "7",
-    "@typescript-eslint/parser": "7",
-    "@vitest/coverage-v8": "1",
-    "eslint": "8",
-    "eslint-config-prettier": "9",
+    "@types/node": "26",
+    "@typescript-eslint/eslint-plugin": "8",
+    "@typescript-eslint/parser": "8",
+    "@vitest/coverage-v8": "5",
+    "eslint": "10",
+    "eslint-config-prettier": "10",
     "eslint-plugin-prettier": "5",
     "husky": "9",
     "prettier": "3",
-    "tsup": "8",
-    "typescript": "5",
-    "typedoc": "0",
-    "vitest": "1"
+    "tsup": "9",
+    "typescript": "5.9.3",
+    "typedoc": "0.28.20",
+    "vitest": "5"
   }
 }

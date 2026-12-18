@@ -1,11 +1,11 @@
-import { afterEach, test, expect } from 'vitest';
+import { afterEach, test, expect, vi } from 'vitest';
 
 import { MikroTrace } from '../src/index.js';
 
 import { basicTracer } from '../testdata/tracer.js';
 
-import event from '../testdata/event.json';
-import context from '../testdata/context.json';
+import event from '../testdata/event.json' with { type: 'json' };
+import context from '../testdata/context.json' with { type: 'json' };
 import { MissingSpanNameError, SpanAlreadyExistsError } from '../src/application/errors/errors.js';
 
 function setEnv() {
@@ -333,7 +333,7 @@ test('It should set the parent span name to an existing span', () => {
   span.end();
   innerSpan.end();
 
-  expect(innerSpan.getConfiguration().spanParent).toMatchObject(expected);
+  expect(innerSpan.getConfiguration().spanParent).toBe(expected);
 });
 
 test('It should set the correlation ID post-initialization', () => {
@@ -409,7 +409,7 @@ test('It should get a new trace ID for each call to the "start()" method if usin
   const firstId = span.getConfiguration().traceId;
   span.end();
 
-  // @ts-ignore
+  // @ts-expect-error intentionally passing invalid input to test runtime behavior
   MikroTrace.start({});
   const span2 = tracer.start('Second span');
   const secondId = span2.getConfiguration().traceId;
@@ -460,19 +460,19 @@ test('It should set the debug sampling rate through an environment variable', ()
 
   MikroTrace.reset(); // Needed as `initSampleLevel()` is only run at init-time
   const tracer = MikroTrace.start();
-  // @ts-ignore
+  // @ts-expect-error intentionally passing invalid input to test runtime behavior
   const result = tracer.setSamplingRate();
   expect(result).toBe(expected);
 
   // Reset
   tracer.setSamplingRate(100);
-  process.env.MIKROTRACE_SAMPLE_RATE = undefined;
+  delete process.env.MIKROTRACE_SAMPLE_RATE;
 });
 
 test('It should return the current trace sampling rate when given a string value', () => {
   const tracer = MikroTrace.start();
   const expected = 100;
-  // @ts-ignore
+  // @ts-expect-error intentionally passing invalid input to test runtime behavior
   const newSamplingRate = tracer.setSamplingRate('10273124');
   expect(newSamplingRate).toBe(expected);
 });
@@ -480,7 +480,7 @@ test('It should return the current trace sampling rate when given a string value
 test('It should return the current trace sampling rate when given an object value', () => {
   const tracer = MikroTrace.start();
   const expected = 100;
-  // @ts-ignore
+  // @ts-expect-error intentionally passing invalid input to test runtime behavior
   const newSamplingRate = tracer.setSamplingRate({ asdf: 123 });
   expect(newSamplingRate).toBe(expected);
 });
@@ -522,6 +522,107 @@ test('It should not sample logs when setting the sampling rate to 0', () => {
   expect(sampling).toBe(expected);
 });
 
+test('It should get a clean slate of spans when calling "start()" again', () => {
+  const tracer = MikroTrace.start({ serviceName: 'My service' });
+  tracer.start('My span');
+
+  MikroTrace.start();
+
+  expect(tracer.getConfiguration().spans).toHaveLength(0);
+});
+
+test('It should not write a span log twice when calling "end()" multiple times', () => {
+  const tracer = MikroTrace.start({ serviceName: 'My service' });
+  const span = tracer.start('My span');
+
+  const spy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  span.end();
+  const writes = spy.mock.calls.length;
+  span.end();
+
+  expect(spy.mock.calls.length).toBe(writes);
+  spy.mockRestore();
+});
+
+test('It should make the sampling decision once per trace, not per span', () => {
+  const tracer = MikroTrace.start();
+  tracer.setSamplingRate(50);
+
+  const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0.99);
+
+  tracer.start('First span');
+  tracer.start('Second span');
+  expect(tracer.isTraceSampled()).toBe(false);
+  expect(tracer.getConfiguration().spans).toHaveLength(0);
+
+  // Change the outcome of the random function; the decision for the trace must remain the same
+  randomSpy.mockReturnValue(0.01);
+  tracer.start('Third span');
+  expect(tracer.isTraceSampled()).toBe(false);
+  expect(tracer.getConfiguration().spans).toHaveLength(0);
+
+  // A new trace re-evaluates the sampling decision
+  MikroTrace.start();
+  tracer.start('Fourth span');
+  expect(tracer.isTraceSampled()).toBe(true);
+  expect(tracer.getConfiguration().spans).toHaveLength(1);
+
+  randomSpy.mockRestore();
+});
+
+test('It should not write a span that is not sampled', () => {
+  const tracer = MikroTrace.start();
+  tracer.setSamplingRate(0);
+  const span = tracer.start('My span');
+
+  const spy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  span.end();
+
+  expect(spy).not.toHaveBeenCalled();
+  spy.mockRestore();
+});
+
+test('It should not reset the parent context when removing a non-existent span', () => {
+  const tracer = MikroTrace.start({ serviceName: 'My service' });
+  tracer.setParentContext('Something custom');
+  tracer.removeSpan('DoesNotExist');
+
+  expect(tracer.getConfiguration().parentContext).toBe('Something custom');
+});
+
+test('It should throw a MissingInstanceError when calling "continue()" before "start()"', async () => {
+  vi.resetModules();
+  const { MikroTrace: FreshMikroTrace } = await import('../src/index.js');
+
+  expect(() => FreshMikroTrace.continue()).toThrow('MikroTrace has not been initialized');
+});
+
+test('It should clamp the sampling rate from the environment variable to the 0-100 range', () => {
+  process.env.MIKROTRACE_SAMPLE_RATE = '9000';
+
+  MikroTrace.reset();
+  const tracer = MikroTrace.start();
+  // @ts-expect-error intentionally passing invalid input to test runtime behavior
+  const result = tracer.setSamplingRate();
+  expect(result).toBe(100);
+
+  process.env.MIKROTRACE_SAMPLE_RATE = '-50';
+  MikroTrace.reset();
+  const tracerLow = MikroTrace.start();
+  // @ts-expect-error intentionally passing invalid input to test runtime behavior
+  expect(tracerLow.setSamplingRate()).toBe(0);
+
+  // Garbage values fall back to 100
+  process.env.MIKROTRACE_SAMPLE_RATE = 'not-a-number';
+  MikroTrace.reset();
+  const tracerGarbage = MikroTrace.start();
+  // @ts-expect-error intentionally passing invalid input to test runtime behavior
+  expect(tracerGarbage.setSamplingRate()).toBe(100);
+
+  delete process.env.MIKROTRACE_SAMPLE_RATE;
+  MikroTrace.reset();
+});
+
 /**
  * NEGATIVE TESTS
  */
@@ -529,7 +630,7 @@ test('It should not sample logs when setting the sampling rate to 0', () => {
 test('It should throw a MissingSpanNameError if trying to create a span without a name', () => {
   expect(() => {
     const tracer = MikroTrace.start({ serviceName: 'My service' });
-    // @ts-ignore
+    // @ts-expect-error intentionally passing invalid input to test runtime behavior
     tracer.start();
   }).toThrow(MissingSpanNameError);
 });
