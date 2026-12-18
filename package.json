@@ -72,7 +72,7 @@
     "husky": "9",
     "prettier": "3",
     "tsup": "9",
-    "typescript": "5.9.3",
+    "typescript": "7.0.2",
     "typedoc": "0.28.20",
     "vitest": "5"
   }
